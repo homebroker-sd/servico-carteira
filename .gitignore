@@ -30,4 +30,6 @@ build/
 !**/src/test/**/build/
 
 ### VS Code ###
-.vscode/
+.vscode/git add .gitignore
+git commit -m "chore: resolve conflito no gitignore"
+git push -u origin main
