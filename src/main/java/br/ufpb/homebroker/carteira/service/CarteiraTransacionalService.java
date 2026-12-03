@@ -26,7 +26,6 @@ public class CarteiraTransacionalService {
 
     @Transactional
     public void executarDebito(Long contaId, DebitoRequest request) {
-        // 1. Idempotência: se essa ordem já foi debitada antes, não debita de novo
         if (request.orderId() != null && transacaoRepository.existsById(request.orderId())) {
             return;
         }
@@ -36,29 +35,40 @@ public class CarteiraTransacionalService {
 
         if (conta.getSaldo().compareTo(request.valor()) < 0) {
             throw new SaldoInsuficienteException(
-                "Saldo atual (R$ " + conta.getSaldo() + ") insuficiente para debitar R$ " + request.valor()
+                    "Saldo atual (R$ " + conta.getSaldo() + ") insuficiente para debitar R$ " + request.valor()
             );
         }
 
         conta.setSaldo(conta.getSaldo().subtract(request.valor()));
-        contaRepository.save(conta); // Dispara validação do @Version no commit
+        contaRepository.save(conta);
 
         if (request.orderId() != null) {
-            transacaoRepository.save(new TransacaoProcessada(
-                request.orderId(), contaId, "DEBITO", request.valor()
-            ));
+            transacaoRepository.save(
+                    TransacaoProcessada.builder()
+                            .orderId(request.orderId())
+                            .conta(conta)
+                            .tipo("DEBITO")
+                            .valor(request.valor())
+                            .build()
+            );
         }
     }
 
     @Transactional
     public void executarAdicaoAtivo(Long contaId, AtivoRequest request) {
-        if (!contaRepository.existsById(contaId)) {
-            throw new IllegalArgumentException("Conta nao encontrada: " + contaId);
-        }
+        Conta conta = contaRepository.findById(contaId)
+                .orElseThrow(() -> new IllegalArgumentException("Conta nao encontrada: " + contaId));
+
+        String tickerNormalizado = request.ticker().toUpperCase();
 
         PosicaoAtivo posicao = posicaoAtivoRepository
-                .findByContaIdAndTicker(contaId, request.ticker().toUpperCase())
-                .orElse(new PosicaoAtivo(contaId, request.ticker().toUpperCase(), 0, BigDecimal.ZERO));
+                .findByConta_IdAndTicker(contaId, tickerNormalizado)
+                .orElseGet(() -> PosicaoAtivo.builder()
+                        .conta(conta)
+                        .ticker(tickerNormalizado)
+                        .quantidade(0)
+                        .precoMedio(BigDecimal.ZERO)
+                        .build());
 
         int novaQuantidade = posicao.getQuantidade() + request.quantidade();
         BigDecimal totalAnterior = posicao.getPrecoMedio().multiply(BigDecimal.valueOf(posicao.getQuantidade()));
@@ -80,9 +90,14 @@ public class CarteiraTransacionalService {
         contaRepository.save(conta);
 
         if (request.orderId() != null) {
-            transacaoRepository.save(new TransacaoProcessada(
-                request.orderId(), contaId, "ESTORNO", request.valor()
-            ));
+            transacaoRepository.save(
+                    TransacaoProcessada.builder()
+                            .orderId(request.orderId())
+                            .conta(conta)
+                            .tipo("ESTORNO")
+                            .valor(request.valor())
+                            .build()
+            );
         }
     }
 }

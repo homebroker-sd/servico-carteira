@@ -11,28 +11,24 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
+@AllArgsConstructor
+@Builder
 public class TransacaoProcessada {
 
     @Id
     private UUID orderId;
 
-    @Column(nullable = false)
-    private Long contaId;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "conta_id", nullable = false)
+    private Conta conta;
 
     @Column(nullable = false)
-    private String tipo; // DEBITO, CREDITO_ATIVO, ESTORNO
+    private String tipo;
 
-    @Column(nullable = false)
+    @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal valor;
 
+    @Builder.Default
     @Column(nullable = false)
-    private LocalDateTime dataProcessamento;
-
-    public TransacaoProcessada(UUID orderId, Long contaId, String tipo, BigDecimal valor) {
-        this.orderId = orderId;
-        this.contaId = contaId;
-        this.tipo = tipo;
-        this.valor = valor;
-        this.dataProcessamento = LocalDateTime.now();
-    }
+    private LocalDateTime dataProcessamento = LocalDateTime.now();
 }

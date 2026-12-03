@@ -6,21 +6,23 @@ import java.math.BigDecimal;
 
 @Entity
 @Table(
-    name = "posicoes_ativos",
-    uniqueConstraints = @UniqueConstraint(columnNames = {"conta_id", "ticker"})
+        name = "posicoes_ativos",
+        uniqueConstraints = @UniqueConstraint(columnNames = {"conta_id", "ticker"})
 )
 @Getter
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
+@Builder
 public class PosicaoAtivo {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "conta_id", nullable = false)
-    private Long contaId;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "conta_id", nullable = false)
+    private Conta conta;
 
     @Column(nullable = false)
     private String ticker;
@@ -30,11 +32,4 @@ public class PosicaoAtivo {
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal precoMedio;
-
-    public PosicaoAtivo(Long contaId, String ticker, Integer quantidade, BigDecimal precoMedio) {
-        this.contaId = contaId;
-        this.ticker = ticker;
-        this.quantidade = quantidade;
-        this.precoMedio = precoMedio;
-    }
 }

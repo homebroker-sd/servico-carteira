@@ -4,14 +4,15 @@ import br.ufpb.homebroker.carteira.dto.AtivoRequest;
 import br.ufpb.homebroker.carteira.dto.CarteiraResponse;
 import br.ufpb.homebroker.carteira.dto.DebitoRequest;
 import br.ufpb.homebroker.carteira.dto.MetricasResponse;
+import br.ufpb.homebroker.carteira.dto.PosicaoAtivoResponse;
 import br.ufpb.homebroker.carteira.exception.SaldoInsuficienteException;
 import br.ufpb.homebroker.carteira.model.Conta;
-import br.ufpb.homebroker.carteira.model.PosicaoAtivo;
 import br.ufpb.homebroker.carteira.repository.ContaRepository;
 import br.ufpb.homebroker.carteira.repository.PosicaoAtivoRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,42 +22,34 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class CarteiraService {
-
-    private static final Logger log = LoggerFactory.getLogger(CarteiraService.class);
 
     private final CarteiraTransacionalService transacionalService;
     private final ContaRepository contaRepository;
     private final PosicaoAtivoRepository posicaoAtivoRepository;
 
-    // 1. Monitor explícito por conta (Exclusão Mútua com fila justa FIFO)
     private final ConcurrentMap<Long, ReentrantLock> monitoresPorConta = new ConcurrentHashMap<>();
-
-    // 2. Semáforo para controle de admissão (protege o pool do banco contra sobrecarga)
     private final Semaphore semaforoBanco = new Semaphore(10, true);
-
-    // 3. Contadores Atômicos (Lock-Free) para telemetria na apresentação
     private final AtomicInteger totalDebitosAprovados = new AtomicInteger(0);
     private final AtomicInteger totalBloqueiosSaldo = new AtomicInteger(0);
-
-    public CarteiraService(
-            CarteiraTransacionalService transacionalService,
-            ContaRepository contaRepository,
-            PosicaoAtivoRepository posicaoAtivoRepository) {
-        this.transacionalService = transacionalService;
-        this.contaRepository = contaRepository;
-        this.posicaoAtivoRepository = posicaoAtivoRepository;
-    }
 
     private ReentrantLock obterMonitor(Long contaId) {
         return monitoresPorConta.computeIfAbsent(contaId, id -> new ReentrantLock(true));
     }
 
+    @Transactional(readOnly = true)
     public CarteiraResponse consultarCarteira(Long contaId) {
         Conta conta = contaRepository.findById(contaId)
                 .orElseThrow(() -> new IllegalArgumentException("Conta nao encontrada: " + contaId));
-        List<PosicaoAtivo> ativos = posicaoAtivoRepository.findByContaId(contaId);
+
+        List<PosicaoAtivoResponse> ativos = posicaoAtivoRepository.findByConta_Id(contaId)
+                .stream()
+                .map(PosicaoAtivoResponse::fromEntity)
+                .toList();
+
         return new CarteiraResponse(conta.getId(), conta.getTitular(), conta.getSaldo(), ativos);
     }
 
@@ -99,30 +92,54 @@ public class CarteiraService {
 
     public void adicionarAtivo(Long contaId, AtivoRequest request) {
         ReentrantLock monitor = obterMonitor(contaId);
-        monitor.lock();
         try {
-            transacionalService.executarAdicaoAtivo(contaId, request);
-        } finally {
-            monitor.unlock();
+            semaforoBanco.acquire();
+            try {
+                if (!monitor.tryLock(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timeout aguardando liberacao da conta " + contaId);
+                }
+                try {
+                    transacionalService.executarAdicaoAtivo(contaId, request);
+                } finally {
+                    monitor.unlock();
+                }
+            } finally {
+                semaforoBanco.release();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Thread interrompida ao adicionar ativo", e);
         }
     }
 
     public void estornarSaldo(Long contaId, DebitoRequest request) {
         ReentrantLock monitor = obterMonitor(contaId);
-        monitor.lock();
         try {
-            transacionalService.executarEstorno(contaId, request);
-        } finally {
-            monitor.unlock();
+            semaforoBanco.acquire();
+            try {
+                if (!monitor.tryLock(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timeout aguardando liberacao da conta " + contaId);
+                }
+                try {
+                    transacionalService.executarEstorno(contaId, request);
+                } finally {
+                    monitor.unlock();
+                }
+            } finally {
+                semaforoBanco.release();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Thread interrompida ao estornar saldo", e);
         }
     }
 
     public MetricasResponse obterMetricasConcorrencia() {
         return new MetricasResponse(
-            totalDebitosAprovados.get(),
-            totalBloqueiosSaldo.get(),
-            semaforoBanco.availablePermits(),
-            monitoresPorConta.size()
+                totalDebitosAprovados.get(),
+                totalBloqueiosSaldo.get(),
+                semaforoBanco.availablePermits(),
+                monitoresPorConta.size()
         );
     }
 }

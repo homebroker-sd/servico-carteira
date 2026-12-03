@@ -3,6 +3,8 @@ package br.ufpb.homebroker.carteira.model;
 import jakarta.persistence.*;
 import lombok.*;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "contas")
@@ -10,6 +12,7 @@ import java.math.BigDecimal;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
+@Builder
 public class Conta {
 
     @Id
@@ -22,12 +25,10 @@ public class Conta {
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal saldo;
 
-    // impede que duas transações alterem o mesmo saldo simultaneamente
+    @Builder.Default
+    @OneToMany(mappedBy = "conta", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<PosicaoAtivo> posicoes = new ArrayList<>();
+
     @Version
     private Long version;
-
-    public Conta(String titular, BigDecimal saldo) {
-        this.titular = titular;
-        this.saldo = saldo;
-    }
 }
